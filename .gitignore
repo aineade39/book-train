@@ -17,3 +17,10 @@ scenes
 books.json
 .build/
 .swiftpm/
+
+# Secrets (keep .env.example templates)
+.env
+.env.*
+!.env.example
+
+*.log
