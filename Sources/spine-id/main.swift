@@ -26,7 +26,8 @@ import SpineReasoning
 // Usage:
 //   swift run spine-id <image> --db <catalog.sqlite> [--model path.mlpackage] \
 //       [--conf 0.15] [--iou 0.45] [--max-det 500] \
-//       [--accept-threshold 90] [--margin 8] [--top-n 5] [--fm] [--json <path>]
+//       [--accept-threshold 90] [--margin 8] [--top-n 5] [--fm] [--json <path>] \
+//       [--write-crops <dir>]
 //
 // `--fm` opts into the docs/BOOK_ID_IOS_PIPELINE.md §Foundation Models
 // enhancement: escalate a rate-limited subset of "hard case" (marginal
@@ -62,6 +63,7 @@ var marginThreshold = 8.0
 var topN = 5
 var jsonPath: String?
 var useFM = false
+var writeCropsDir: String?
 
 let cliArgs = CommandLine.arguments
 var argIndex = 1
@@ -78,6 +80,7 @@ while argIndex < cliArgs.count {
     case "--top-n": topN = Int(nextArg(cliArgs, &argIndex)) ?? topN
     case "--fm": useFM = true
     case "--json": jsonPath = nextArg(cliArgs, &argIndex)
+    case "--write-crops": writeCropsDir = nextArg(cliArgs, &argIndex)
     default:
         if imagePath == nil { imagePath = arg } else { fail("Unknown argument: \(arg)") }
     }
@@ -88,7 +91,7 @@ guard let imagePath, let dbPath else {
     fail("""
         Usage: swift run spine-id <image> --db <catalog.sqlite> [--model path.mlpackage] \
         [--conf 0.15] [--iou 0.45] [--max-det 500] \
-        [--accept-threshold 90] [--margin 8] [--top-n 5] [--fm] [--json <path>]
+        [--accept-threshold 90] [--margin 8] [--top-n 5] [--fm] [--json <path>] [--write-crops <dir>]
         """)
 }
 
@@ -130,6 +133,16 @@ do {
     fail("Pipeline run failed: \(error)")
 }
 
+let cropFiles: [String?]
+do {
+    cropFiles = try exportSpineCrops(
+        result: result, image: cgImage,
+        directory: writeCropsDir.map { URL(fileURLWithPath: $0).standardizedFileURL }
+    )
+} catch {
+    fail("Could not write crops: \(error)")
+}
+
 if !result.isbnBarcodes.isEmpty {
     log("ISBN barcode fast path: \(result.isbnBarcodes.joined(separator: ", "))")
 }
@@ -156,9 +169,39 @@ struct SpineResultJSON: Codable {
     let margin: Double?
     let source: String
     let topCandidates: [String]
+    let cropFile: String?
+
+    private enum CodingKeys: String, CodingKey {
+        case id, cx, cy, w, h, angleDeg, detectionConfidence, assembledText, ocrQualityScore
+        case passedOCRQualityGate, decision, matchedTitle, matchedAuthor, matchedWorkKey
+        case score, margin, source, topCandidates, cropFile
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(id, forKey: .id)
+        try c.encode(cx, forKey: .cx)
+        try c.encode(cy, forKey: .cy)
+        try c.encode(w, forKey: .w)
+        try c.encode(h, forKey: .h)
+        try c.encode(angleDeg, forKey: .angleDeg)
+        try c.encode(detectionConfidence, forKey: .detectionConfidence)
+        try c.encode(assembledText, forKey: .assembledText)
+        try c.encode(ocrQualityScore, forKey: .ocrQualityScore)
+        try c.encode(passedOCRQualityGate, forKey: .passedOCRQualityGate)
+        try c.encode(decision, forKey: .decision)
+        try c.encodeIfPresent(matchedTitle, forKey: .matchedTitle)
+        try c.encodeIfPresent(matchedAuthor, forKey: .matchedAuthor)
+        try c.encodeIfPresent(matchedWorkKey, forKey: .matchedWorkKey)
+        try c.encodeIfPresent(score, forKey: .score)
+        try c.encodeIfPresent(margin, forKey: .margin)
+        try c.encode(source, forKey: .source)
+        try c.encode(topCandidates, forKey: .topCandidates)
+        try c.encodeAlwaysPresent(cropFile, forKey: .cropFile)
+    }
 }
 
-func toJSON(_ spine: SpinePipelineSpine) -> SpineResultJSON {
+func toJSON(_ spine: SpinePipelineSpine, cropFile: String?) -> SpineResultJSON {
     let det = spine.detection
     let base = (
         id: spine.id.uuidString,
@@ -177,7 +220,7 @@ func toJSON(_ spine: SpinePipelineSpine) -> SpineResultJSON {
             angleDeg: base.angleDeg, detectionConfidence: base.detectionConfidence,
             assembledText: base.assembledText, ocrQualityScore: base.ocrQualityScore,
             passedOCRQualityGate: false, decision: "no-match", matchedTitle: nil, matchedAuthor: nil,
-            matchedWorkKey: nil, score: nil, margin: nil, source: base.source, topCandidates: []
+            matchedWorkKey: nil, score: nil, margin: nil, source: base.source, topCandidates: [], cropFile: cropFile
         )
     case .autoAccepted(let title, let author, let workKey, let score):
         log("  [\(spine.id.uuidString.prefix(8))] auto-accept: \"\(spine.assembledText)\" -> \(title)")
@@ -186,7 +229,7 @@ func toJSON(_ spine: SpinePipelineSpine) -> SpineResultJSON {
             angleDeg: base.angleDeg, detectionConfidence: base.detectionConfidence,
             assembledText: base.assembledText, ocrQualityScore: base.ocrQualityScore,
             passedOCRQualityGate: true, decision: "auto-accept", matchedTitle: title, matchedAuthor: author,
-            matchedWorkKey: workKey, score: score, margin: base.margin, source: base.source, topCandidates: [title]
+            matchedWorkKey: workKey, score: score, margin: base.margin, source: base.source, topCandidates: [title], cropFile: cropFile
         )
     case .needsConfirmation(let candidates):
         log("  [\(spine.id.uuidString.prefix(8))] ambiguous: \"\(spine.assembledText)\" -> \(candidates.map(\.candidate.title))")
@@ -196,7 +239,7 @@ func toJSON(_ spine: SpinePipelineSpine) -> SpineResultJSON {
             assembledText: base.assembledText, ocrQualityScore: base.ocrQualityScore,
             passedOCRQualityGate: true, decision: "ambiguous", matchedTitle: nil, matchedAuthor: nil,
             matchedWorkKey: nil, score: candidates.first?.score, margin: base.margin, source: base.source,
-            topCandidates: candidates.map(\.candidate.title)
+            topCandidates: candidates.map(\.candidate.title), cropFile: cropFile
         )
     case .noMatch:
         return SpineResultJSON(
@@ -204,7 +247,7 @@ func toJSON(_ spine: SpinePipelineSpine) -> SpineResultJSON {
             angleDeg: base.angleDeg, detectionConfidence: base.detectionConfidence,
             assembledText: base.assembledText, ocrQualityScore: base.ocrQualityScore,
             passedOCRQualityGate: true, decision: "no-match", matchedTitle: nil, matchedAuthor: nil,
-            matchedWorkKey: nil, score: nil, margin: base.margin, source: base.source, topCandidates: []
+            matchedWorkKey: nil, score: nil, margin: base.margin, source: base.source, topCandidates: [], cropFile: cropFile
         )
     }
 }
@@ -224,7 +267,7 @@ let payload = PayloadJSON(
     captureExposure: result.captureExposure,
     capturePassed: result.capturePassed,
     isbnBarcodes: result.isbnBarcodes,
-    spines: result.spines.map(toJSON)
+    spines: zip(result.spines, cropFiles).map { toJSON($0, cropFile: $1) }
 )
 let encoder = JSONEncoder()
 encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
