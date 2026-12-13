@@ -54,12 +54,17 @@ public struct SpineOCRResult {
     /// Whether the gated `.down` fallback pass ran (both aspect-guided
     /// passes failed the quality gate).
     public let ranThirdPass: Bool
+    /// Every OCR pass that ran for this crop (two, or three when the gated
+    /// `.down` fallback ran), in execution order.
+    public let allPasses: [OCRPassResult]
 
     public init(
         winningPass: OCRPassResult, assembledText: String, lines: [SpineTextLine] = [],
         roleQueries: SpineRoleQueries = SpineRoleQueryBuilder.build(lines: []),
-        qualityScore: Double, passedQualityGate: Bool, ranThirdPass: Bool
+        qualityScore: Double, passedQualityGate: Bool, ranThirdPass: Bool,
+        allPasses: [OCRPassResult] = []
     ) {
+        self.allPasses = allPasses
         self.winningPass = winningPass
         self.assembledText = assembledText
         self.lines = lines
@@ -117,7 +122,8 @@ public struct OCROrientationRouter {
         // callers inspect `passedQualityGate` themselves before matching.
         return evaluate(candidates: [pass1, pass2, pass3], detection: detection, ranThirdPass: true)
             ?? SpineOCRResult(
-                winningPass: pass3, assembledText: "", qualityScore: 0, passedQualityGate: false, ranThirdPass: true
+                winningPass: pass3, assembledText: "", qualityScore: 0, passedQualityGate: false, ranThirdPass: true,
+                allPasses: [pass1, pass2, pass3]
             )
     }
 
@@ -135,7 +141,7 @@ public struct OCROrientationRouter {
         return SpineOCRResult(
             winningPass: best, assembledText: text, lines: lines, roleQueries: SpineRoleQueryBuilder.build(lines: lines),
             qualityScore: qualityGate.score(inputs), passedQualityGate: qualityGate.passes(inputs),
-            ranThirdPass: ranThirdPass
+            ranThirdPass: ranThirdPass, allPasses: candidates
         )
     }
 

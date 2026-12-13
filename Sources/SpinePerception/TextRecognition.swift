@@ -81,10 +81,23 @@ public struct VisionTextRecognizer: TextRecognizer {
     /// used as canonical text.
     static let candidateCount = 3
 
-    public init(usesLanguageCorrection: Bool = true, recognitionLanguages: [String] = [], customWords: [String] = []) {
+    /// Alternate (C2/C3) gate: minimum candidate confidence.
+    public var alternateConfidenceFloor: Float
+    /// Alternate (C2/C3) gate: maximum `top.confidence - candidate.confidence`.
+    public var alternateMaxMargin: Float
+
+    public init(
+        usesLanguageCorrection: Bool = true,
+        recognitionLanguages: [String] = [],
+        customWords: [String] = [],
+        alternateConfidenceFloor: Float = 0.65,
+        alternateMaxMargin: Float = 0.15
+    ) {
         self.usesLanguageCorrection = usesLanguageCorrection
         self.recognitionLanguages = recognitionLanguages
         self.customWords = customWords
+        self.alternateConfidenceFloor = alternateConfidenceFloor
+        self.alternateMaxMargin = alternateMaxMargin
     }
 
     public func recognizeText(in image: CGImage, orientation: CGImagePropertyOrientation) throws -> [RecognizedTextObservation] {
@@ -104,8 +117,8 @@ public struct VisionTextRecognizer: TextRecognizer {
             guard let top = candidates.first else { return nil }
             let alternates = candidates.dropFirst().compactMap { candidate -> RecognizedTextAlternate? in
                 guard candidate.string != top.string else { return nil }
-                guard candidate.confidence >= 0.65 else { return nil }
-                guard top.confidence - candidate.confidence <= 0.15 else { return nil }
+                guard candidate.confidence >= self.alternateConfidenceFloor else { return nil }
+                guard top.confidence - candidate.confidence <= self.alternateMaxMargin else { return nil }
                 return RecognizedTextAlternate(text: candidate.string, confidence: candidate.confidence)
             }
             return RecognizedTextObservation(

@@ -73,7 +73,7 @@ let package = Package(
 
         .executableTarget(name: "bookspines", dependencies: ["SpineCore"]),
         .executableTarget(name: "layout-crops", dependencies: ["SpineCore"]),
-        .executableTarget(name: "spine-read", dependencies: ["SpineCore", "SpinePerception"]),
+        .executableTarget(name: "spine-read", dependencies: ["SpineCore", "SpinePerception", "SpineCatalog", "SpineMatching"]),
         .executableTarget(name: "catalog-build", dependencies: ["SpineCatalog", "SpineMatching"]),
         .executableTarget(name: "book-match", dependencies: ["SpineCatalog", "SpineMatching"]),
         .executableTarget(
